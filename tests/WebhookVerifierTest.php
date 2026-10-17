@@ -28,7 +28,7 @@ final class WebhookVerifierTest extends TestCase
         $this->assertSame('SP_SESS_abc123', $event->paymentSessionId);
         $this->assertSame('confirmed', $event->status);
         $this->assertTrue($event->isPaid());
-        $this->assertSame(1990, $event->amount);
+        $this->assertSame(1990.0, $event->amount);
     }
 
     public function testTamperedBodyFails(): void

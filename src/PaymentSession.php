@@ -29,7 +29,7 @@ final class PaymentSession
         public readonly string $sessionId,
         public readonly string $payUrl,
         public readonly string $qrUrl,
-        public readonly string $payId,
+        public readonly ?string $payId,
         public readonly int $amountCents,
         /** @deprecated Use amountCents. Float dollars kept for backwards compat. */
         public readonly float $amount,
@@ -88,7 +88,7 @@ final class PaymentSession
             sessionId: (string) ($raw['sessionId'] ?? ''),
             payUrl: (string) ($raw['payUrl'] ?? ''),
             qrUrl: (string) ($raw['qrUrl'] ?? ''),
-            payId: (string) ($raw['payId'] ?? ''),
+            payId: isset($raw['payId']) ? (string) $raw['payId'] : null,
             amountCents: $amountCents,
             amount: $amount,
             currency: (string) ($raw['currency'] ?? 'AUD'),

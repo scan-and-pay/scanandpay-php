@@ -13,9 +13,10 @@ use ScanAndPay\Exceptions\WebhookSignatureException;
  * before your handler will break verification. In PHP, read it via
  * `file_get_contents('php://input')`.
  *
- * Rotation-aware: the constructor accepts an optional `$previousWebhookSecret`
- * to keep the previous secret valid during a 30-day rotation grace window
- * (mirrors the backend `webhookSecretRotation` shape).
+ * Rotation-aware: the constructor accepts an optional `$previousWebhookSecret`.
+ * The SDK keeps accepting it for as long as you pass it — nothing on the
+ * server expires it, so stop passing it once your in-flight webhooks have
+ * been delivered.
  *
  * Verification order:
  *   1. Try HMAC against `current` secret. Pass → accept.

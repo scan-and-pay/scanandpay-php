@@ -23,8 +23,8 @@ function checkout(
     $qrUrl = $session->qrUrl;
     $payUrl = $session->payUrl;
     $sessionId = $session->sessionId;
-    // PaymentSession::$amount is float dollars — format directly.
-    $amount = number_format($session->amount, 2);
+    // PaymentSession::$amountCents is an integer number of cents — format as dollars.
+    $amount = number_format($session->amountCents / 100, 2);
     $currency = $session->currency;
     $merchantName = $session->merchantName ?? 'Scan & Pay';
 

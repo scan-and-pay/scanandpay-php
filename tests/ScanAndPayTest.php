@@ -10,6 +10,15 @@ use ScanAndPay\HttpClient;
 use ScanAndPay\PaymentSession;
 use ScanAndPay\ScanAndPay;
 
+spl_autoload_register(function (string $class): void {
+    if (str_starts_with($class, 'ScanAndPay\\') && !str_starts_with($class, 'ScanAndPay\\Tests\\')) {
+        $file = __DIR__ . '/../src/' . str_replace('\\', '/', substr($class, 11)) . '.php';
+        if (file_exists($file)) {
+            require_once $file;
+        }
+    }
+}, prepend: true);
+
 final class ScanAndPayTest extends TestCase
 {
     public function testEmptyMerchantIdRejected(): void
@@ -30,7 +39,7 @@ final class ScanAndPayTest extends TestCase
         $client = $this->client();
         $this->expectException(ValidationException::class);
         $client->createSession(
-            amount: -1.0,
+            amountCents: -1,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -42,7 +51,7 @@ final class ScanAndPayTest extends TestCase
         $client = $this->client();
         $this->expectException(ValidationException::class);
         $client->createSession(
-            amount: 0.0,
+            amountCents: 0,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -55,14 +64,14 @@ final class ScanAndPayTest extends TestCase
         $this->expectException(ValidationException::class);
         $this->expectExceptionMessageMatches('/per-session limit/');
         $client->createSession(
-            amount: 1_000_000.01,
+            amountCents: 100_000_001,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
         );
     }
 
-    public function testCreateSessionAcceptsFloatAmount(): void
+    public function testCreateSessionAcceptsIntegerCentsAmount(): void
     {
         $http = new FakeHttpClient();
         $http->postResponse = $this->canonicalSessionResponse();
@@ -73,7 +82,7 @@ final class ScanAndPayTest extends TestCase
         );
 
         $session = $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -81,12 +90,52 @@ final class ScanAndPayTest extends TestCase
         $this->assertInstanceOf(PaymentSession::class, $session);
     }
 
+    public function testCreateSessionAcceptsMissingPayIdAndMerchantName(): void
+    {
+        $http = new FakeHttpClient();
+        $http->postResponse = $this->canonicalSessionResponse();
+        $client = new ScanAndPay(
+            merchantId: 'merchant_test',
+            apiSecret: 'sp_api_test',
+            http: $http,
+        );
+
+        $session = $client->createSession(
+            amountCents: 1990,
+            platformOrderId: 'order_456',
+        );
+
+        $this->assertInstanceOf(PaymentSession::class, $session);
+        $this->assertArrayNotHasKey('payId', $http->lastBody ?? []);
+        $this->assertArrayNotHasKey('merchantName', $http->lastBody ?? []);
+    }
+
+    public function testCreateSessionIgnoresPayIdWhenProvided(): void
+    {
+        $http = new FakeHttpClient();
+        $http->postResponse = $this->canonicalSessionResponse();
+        $client = new ScanAndPay(
+            merchantId: 'merchant_test',
+            apiSecret: 'sp_api_test',
+            http: $http,
+        );
+
+        $session = $client->createSession(
+            amountCents: 1990,
+            platformOrderId: 'order_456',
+            payId: 'merchant@example.com.au',
+        );
+
+        $this->assertInstanceOf(PaymentSession::class, $session);
+        $this->assertArrayNotHasKey('payId', $http->lastBody ?? []);
+    }
+
     public function testCreateSessionRejectsNonAudCurrency(): void
     {
         $client = $this->client();
         $this->expectException(ValidationException::class);
         $client->createSession(
-            amount: 10.00,
+            amountCents: 1000,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -99,7 +148,7 @@ final class ScanAndPayTest extends TestCase
         $client = $this->client();
         $this->expectException(ValidationException::class);
         $client->createSession(
-            amount: 10.00,
+            amountCents: 1000,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -112,7 +161,7 @@ final class ScanAndPayTest extends TestCase
         $client = $this->client();
         $this->expectException(ValidationException::class);
         $client->createSession(
-            amount: 10.00,
+            amountCents: 1000,
             platformOrderId: '',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -130,7 +179,7 @@ final class ScanAndPayTest extends TestCase
         );
 
         $session = $client->createSession(
-            amount: 99.50,
+            amountCents: 9950,
             platformOrderId: 'order_1',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -151,7 +200,7 @@ final class ScanAndPayTest extends TestCase
         );
 
         $session = $client->createSession(
-            amount: 99.50,
+            amountCents: 9950,
             platformOrderId: 'order_456',
             payId: 'merchant@example.com.au',
             merchantName: 'Acme Coffee',
@@ -164,12 +213,11 @@ final class ScanAndPayTest extends TestCase
         $this->assertSame([
             'merchantId' => 'merchant_test',
             'platformOrderId' => 'order_456',
-            'amount' => 99.50,
+            'amountCents' => 9950,
             'currency' => 'AUD',
-            'payId' => 'merchant@example.com.au',
-            'merchantName' => 'Acme Coffee',
             'source' => 'api',
             'idempotencyKey' => 'caller_supplied_key',
+            'merchantName' => 'Acme Coffee',
             'reference' => 'Order #456',
         ], $http->lastBody);
 
@@ -178,7 +226,7 @@ final class ScanAndPayTest extends TestCase
         $this->assertInstanceOf(PaymentSession::class, $session);
         $this->assertSame('SP_SESS_abc123', $session->sessionId);
         $this->assertSame('WAITING', $session->status);
-        $this->assertSame(99.50, $session->amount);
+        $this->assertSame(9950, $session->amountCents);
     }
 
     public function testCreateSessionAutoGeneratesIdempotencyKey(): void
@@ -193,12 +241,13 @@ final class ScanAndPayTest extends TestCase
         );
 
         $client->createSession(
-            amount: 99.50,
+            amountCents: 9950,
             platformOrderId: 'order_456',
             payId: 'merchant@example.com.au',
             merchantName: 'Acme Coffee',
         );
 
+        $this->assertArrayNotHasKey('payId', $http->lastBody ?? []);
         $this->assertArrayHasKey('Idempotency-Key', $http->lastExtraHeaders);
         $this->assertMatchesRegularExpression(
             '/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/',
@@ -240,7 +289,7 @@ final class ScanAndPayTest extends TestCase
         );
 
         $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'order_456',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -264,7 +313,7 @@ final class ScanAndPayTest extends TestCase
         );
 
         $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'order_456',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -284,7 +333,7 @@ final class ScanAndPayTest extends TestCase
         $this->expectException(\ScanAndPay\Exceptions\ValidationException::class);
         $this->expectExceptionMessageMatches('/50 keys/');
         $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'o',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -299,7 +348,7 @@ final class ScanAndPayTest extends TestCase
         $this->expectException(\ScanAndPay\Exceptions\ValidationException::class);
         $this->expectExceptionMessageMatches('/500 chars/');
         $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'o',
             payId: 'm@x.com',
             merchantName: 'X',
@@ -314,7 +363,7 @@ final class ScanAndPayTest extends TestCase
         $this->expectException(\ScanAndPay\Exceptions\ValidationException::class);
         $this->expectExceptionMessageMatches('/must be a string/');
         $client->createSession(
-            amount: 19.90,
+            amountCents: 1990,
             platformOrderId: 'o',
             payId: 'm@x.com',
             merchantName: 'X',

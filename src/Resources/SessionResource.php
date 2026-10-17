@@ -32,13 +32,14 @@ final class SessionResource
      *
      * `$amountCents` is a positive integer in cents (e.g. 1990 for $19.90).
      *
+     * @param string|null                $payId    @deprecated Ignored — no merchant PayID is needed.
      * @param array<string, string>|null $metadata
      */
     public function create(
         int $amountCents,
         string $platformOrderId,
-        string $payId,
-        string $merchantName,
+        ?string $payId = null,
+        ?string $merchantName = null,
         ?string $reference = null,
         string $source = 'api',
         string $currency = 'AUD',
@@ -57,12 +58,6 @@ final class SessionResource
         if ($platformOrderId === '') {
             throw new ValidationException('platformOrderId must not be empty');
         }
-        if ($merchantName === '') {
-            throw new ValidationException('merchantName must not be empty');
-        }
-        if ($payId === '') {
-            throw new ValidationException('payId must not be empty');
-        }
         if (!in_array($source, self::VALID_SOURCES, true)) {
             throw new ValidationException('Invalid source: ' . $source);
         }
@@ -77,12 +72,13 @@ final class SessionResource
             'platformOrderId' => $platformOrderId,
             'amountCents' => $amountCents,
             'currency' => $currency,
-            'payId' => $payId,
-            'merchantName' => $merchantName,
             'source' => $source,
             'idempotencyKey' => $key,
         ];
 
+        if ($merchantName !== null) {
+            $body['merchantName'] = $merchantName;
+        }
         if ($reference !== null) {
             $body['reference'] = $reference;
         }

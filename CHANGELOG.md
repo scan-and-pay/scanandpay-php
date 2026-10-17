@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.4.2] - 2026-10-17
+
+### Changed
+
+- `payId` is deprecated on `createSession` and is no longer sent to the API.
+- `PaymentSession::$payId` is now `?string`.
+- Dropped `payId` from README examples.
+
+## [Unreleased]
+
+### Fixed
+
+- `tests/ScanAndPayTest.php` called `createSession()` with the removed
+  `amount:` named argument on every test, so `composer test` failed
+  outright. Every test, fixture assertion, and the class-level docblock
+  sample now use `amountCents:` (integer cents).
+- `payId` and `merchantName` are now optional on
+  `ScanAndPay::createSession()` and `SessionResource::create()`, and are
+  only sent to the API when supplied — the server already resolves both
+  from your Business Portal profile.
+- `Render\checkout()` now derives the displayed amount from
+  `amountCents` instead of the deprecated `amount` field.
+- `HttpClient::VERSION` now matches this CHANGELOG (`0.4.1`).
+
+### Documentation
+
+- README: every `createSession` sample now uses `amountCents`; the
+  "Amount format" section describes the cents contract instead of float
+  dollars.
+- README: new **Refunds** section.
+- README: the `IdempotencyConflictException` (409) and
+  `RateLimitException` (429) error-table rows now say these are
+  reserved — the API does not return them today.
+- README, `WebhookVerifier` docblock: dropped the "30-day" /
+  `webhookSecretRotation` wording, which named a backend behaviour that
+  doesn't exist. The SDK keeps accepting `previousWebhookSecret` for as
+  long as you pass it; nothing on the server expires it.
+
 ## [0.4.1] - 2026-05-13
 
 ### Documentation

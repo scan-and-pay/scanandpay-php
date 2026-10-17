@@ -41,12 +41,13 @@ $client = new ScanAndPay(
     baseUrl: getenv('SCANANDPAY_API_BASE_URL') ?: 'https://api.scanandpay.com.au',
 );
 
-// 1. Create a session at checkout. Amount is float dollars.
+// 1. Create a session at checkout. amountCents is an integer number of
+//    cents. payId and merchantName are no longer needed — payments go
+//    to the PayTo PayID and business name on your Business Portal
+//    profile.
 $session = $client->createSession(
-    amount: 19.90,  // $19.90
+    amountCents: 1990,  // $19.90
     platformOrderId: 'order_456',
-    payId: 'merchant@example.com.au',
-    merchantName: 'Acme Coffee',
 );
 
 // 2. Render the QR widget on the page.
@@ -70,21 +71,25 @@ try {
 
 ## Amount format
 
-`amount` is always **float dollars** (e.g. `19.90` for $19.90). This matches
-the Scan & Pay API directly — no multiplication or division needed.
+`amountCents` is always **a positive integer number of cents** (e.g. `1990`
+for $19.90). This matches the Scan & Pay API directly.
 
 ```php
-$client->createSession(amount: 19.90, ...);   // ✓ $19.90
-$client->createSession(amount: 0.50, ...);    // ✓ $0.50
-$client->createSession(amount: 1000.00, ...); // ✓ $1,000.00
-$client->createSession(amount: -1, ...);      // ✗ ValidationException
-$client->createSession(amount: 0, ...);       // ✗ ValidationException
+$client->createSession(amountCents: 1990, ...);   // ✓ $19.90
+$client->createSession(amountCents: 50, ...);     // ✓ $0.50
+$client->createSession(amountCents: 100000, ...); // ✓ $1,000.00
+$client->createSession(amountCents: -1, ...);     // ✗ ValidationException
+$client->createSession(amountCents: 0, ...);      // ✗ ValidationException
 ```
 
-For display, use `$session->amount` directly:
+The SDK validates that `amountCents` is a positive integer not exceeding
+100,000,000 (=$1,000,000) and throws `ValidationException` before any
+network call.
+
+For display, use `$session->amountCents` directly:
 
 ```php
-$display = number_format($session->amount, 2);  // "19.90"
+$display = number_format($session->amountCents / 100, 2);  // "19.90"
 ```
 
 ## Metadata
@@ -95,9 +100,8 @@ payment with your own order/customer/cart records.
 
 ```php
 $session = $client->createSession(
-    amount: 19.90,
+    amountCents: 1990,
     platformOrderId: 'order_456',
-    payId: 'merchant@example.com.au',
     merchantName: 'Acme Coffee',
     metadata: [
         'customer_id' => 'cus_42',
@@ -113,16 +117,31 @@ Limits: max **50 keys**, max **500 chars** per key + value (validated
 client-side before any network call). Don't put secrets here — metadata
 isn't encrypted at rest in any special way.
 
+## Refunds
+
+Refund a settled payment in full or in part. Refunds are idempotent the
+same way sessions are — pass your own `idempotencyKey` or let the SDK
+generate one — and the amount can't exceed the original payment minus
+any prior refunds.
+
+```php
+$refund = $client->createRefund(
+    paymentSessionId: $session->sessionId,
+    amountCents: 1990,
+    reason: 'customer_request',
+);
+```
+
 ## API versioning
 
 The SDK pins itself to a date-stamped API contract via the `Scanpay-Version`
-header (e.g. `2026-05-07`). When we evolve the wire format, your
+header (e.g. `2026-05-11`). When we evolve the wire format, your
 already-installed SDK keeps running against the contract it was built for.
 Upgrade at your own pace.
 
 ```php
-HttpClient::API_VERSION;  // '2026-05-07'
-HttpClient::VERSION;      // '0.3.0'
+HttpClient::API_VERSION;  // '2026-05-11'
+HttpClient::VERSION;      // '0.4.2'
 ```
 
 ## Idempotency
@@ -133,9 +152,8 @@ process restarts.
 
 ```php
 $client->createSession(
-    amount: 19.90,
+    amountCents: 1990,
     platformOrderId: 'order_456',
-    payId: 'merchant@example.com.au',
     merchantName: 'Acme Coffee',
     idempotencyKey: 'order_456:attempt_1',
 );
@@ -168,17 +186,21 @@ $client = new ScanAndPay(
 
 ## Webhook secret rotation
 
-Rotate the merchant webhook secret in the dashboard; the SDK accepts
-both the new and old values during the 30-day grace window:
+Rotate the merchant webhook secret in the dashboard, then pass both
+values to the SDK while old deliveries are still in flight:
 
 ```php
 $client = new ScanAndPay(
     merchantId: 'm',
     apiSecret: 's',
     webhookSecret: $current,           // signs new outbound deliveries
-    previousWebhookSecret: $previous,  // accepted on inbound until grace expires
+    previousWebhookSecret: $previous,  // still accepted on inbound
 );
 ```
+
+The SDK keeps accepting `previousWebhookSecret` for as long as you pass
+it — nothing on the server expires it, so stop passing it once your
+in-flight webhooks have been delivered.
 
 `WebhookVerifier::verify()` tries `current` first, falls back to
 `previous`, then throws `WebhookSignatureException`.
@@ -194,8 +216,8 @@ HTTP-status-mapped subclasses extend `ApiException`:
 | `AuthenticationException` | 401 | API rejected `X-Scanpay-Key` |
 | `AuthorizationException` | 403 | Key valid, action not permitted |
 | `NotFoundException` | 404 | Session/merchant doesn't exist |
-| `IdempotencyConflictException` | 409 | Key in flight or reused with different body |
-| `RateLimitException` | 429 | Exhausted rate limit (no retry on 4xx) |
+| `IdempotencyConflictException` | 409 | Reserved — the API does not return this today. |
+| `RateLimitException` | 429 | Reserved — the API does not return this today. |
 | `ApiException` | other 4xx | 400, 405, 422, … (no retry) |
 | `ServerException` | 5xx | After retries exhausted |
 | `NetworkException` | — | Transport failure after retries exhausted |

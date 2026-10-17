@@ -13,11 +13,10 @@ namespace ScanAndPay;
  *       apiSecret: 'sp_api_live_...'
  *   );
  *
- *   // Create a session — amount is float dollars.
+ *   // Create a session — amountCents is an integer number of cents.
  *   $session = $client->sessions->create(
- *       amount: 19.90, // $19.90
+ *       amountCents: 1990, // $19.90
  *       platformOrderId: 'order_456',
- *       payId: 'merchant@payid.com.au',
  *       merchantName: 'Acme Coffee'
  *   );
  *
@@ -72,6 +71,7 @@ final class ScanAndPay
     }
 
     /**
+     * @param string|null                $payId    @deprecated Ignored — no merchant PayID is needed.
      * @param array<string, string>|null $metadata Free-form k/v bag echoed in
      *                                             the webhook (50 keys × 500
      *                                             chars max).
@@ -79,8 +79,8 @@ final class ScanAndPay
     public function createSession(
         int $amountCents,
         string $platformOrderId,
-        string $payId,
-        string $merchantName,
+        ?string $payId = null,
+        ?string $merchantName = null,
         ?string $reference = null,
         string $source = 'api',
         string $currency = 'AUD',
