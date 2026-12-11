@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.2026.2] - 2026-12-11
+
+### Added
+
+- Link Pass: `ScanAndPay\Render\checkout()` shows an "Open in Scan & Pay" link under the QR code, so a shopper on a phone can pay in the app with one tap. Turn it off with the new fifth argument `$showLinkPass = false`, or print `ScanAndPay\Render\linkPass()` anywhere; `LINK_PASS_LABEL` is defined.
+
+### Changed
+
+- The checkout page checks the payment status as soon as the shopper returns to it.
+
+## [1.2026.1] - 2026-11-17
+
+### Changed
+
+- Version scheme: one `1.<year>.<build>` per package on every registry (no API change).
+
+## [0.4.3] - 2026-10-23
+
+### Changed
+
+- `Render\checkout()` (and the `scanandpay_checkout()` helper) now draws the
+  Scan & Pay till's QR Pass: the amount and currency on top, the QR on white
+  with the PayTo PayID logos, and "Scan → Passkey → Paid" under it, matching
+  the Node SDK widget. The spinner and "Waiting for payment..." stay.
+- The "Pay to" merchant line is gone, and so is the line telling the customer
+  to scan with a bank app; the QR alt text no longer mentions a banking app.
+
 ## [0.4.2] - 2026-10-17
 
 ### Changed

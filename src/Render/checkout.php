@@ -6,53 +6,64 @@ namespace ScanAndPay\Render;
 
 use ScanAndPay\PaymentSession;
 
+require_once __DIR__ . '/link_pass.php';
+
 /**
- * Renders a standard Scan & Pay checkout component.
+ * Renders a standard Scan & Pay checkout component: the same QR Pass the
+ * Scan & Pay till shows (docs/design/qr-card-spec.md).
  *
  * This helper generates a responsive container with:
- * 1. The PayID QR code.
- * 2. A "Waiting for payment" spinner.
- * 3. Automatic polling logic that redirects or fires a callback on success.
+ * 1. The amount and currency on top.
+ * 2. The white PayTo PayID card holding the QR code, with "Scan → Passkey → Paid"
+ *    under it.
+ * 3. A "Waiting for payment" spinner.
+ * 4. Automatic polling logic that redirects or fires a callback on success.
  */
 function checkout(
     PaymentSession $session,
     string $pollUrl,
     ?string $successUrl = null,
-    string $theme = 'light'
+    string $theme = 'light',
+    bool $showLinkPass = true
 ): string {
     $qrUrl = $session->qrUrl;
-    $payUrl = $session->payUrl;
     $sessionId = $session->sessionId;
     // PaymentSession::$amountCents is an integer number of cents — format as dollars.
     $amount = number_format($session->amountCents / 100, 2);
     $currency = $session->currency;
-    $merchantName = $session->merchantName ?? 'Scan & Pay';
 
-    $bgColor = $theme === 'dark' ? '#0A0118' : '#ffffff';
+    // The PayTo │ PayID rail on the white card: the black artwork, hosted by Scan & Pay.
+    $paytoWordmarkUrl = 'https://shop.scanandpay.com.au/PayTo_wordmark-Black-WEB.png';
+    $payidWordmarkUrl = 'https://shop.scanandpay.com.au/PayID_wordmark-Black.png';
+
     $textColor = $theme === 'dark' ? '#ffffff' : '#0A0118';
     $accentColor = '#008080'; // Scan & Pay Teal
 
     ob_start();
     ?>
-    <div id="scanpay-container-<?= htmlspecialchars($sessionId) ?>" 
-         style="font-family: system-ui, -apple-system, sans-serif; max-width: 400px; margin: 20px auto; padding: 30px; border-radius: 16px; background: <?= $bgColor ?>; color: <?= $textColor ?>; text-align: center; border: 1px solid rgba(0,0,0,0.1); box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
+    <div id="scanpay-container-<?= htmlspecialchars($sessionId) ?>" class="scanpay-checkout"
+         style="font-family: Outfit, system-ui, -apple-system, sans-serif; max-width: 400px; margin: 20px auto; color: <?= $textColor ?>; text-align: center;">
         
         <div style="margin-bottom: 20px;">
-            <div style="font-size: 14px; opacity: 0.7; margin-bottom: 4px;">Pay to</div>
-            <div style="font-weight: 600; font-size: 18px;"><?= htmlspecialchars($merchantName) ?></div>
+            <div style="font-size: 36px; font-weight: 800;">$<?= $amount ?></div>
+            <div style="font-size: 14px; font-weight: 600; opacity: 0.75;"><?= htmlspecialchars($currency) ?></div>
         </div>
 
-        <div style="background: #fff; padding: 15px; border-radius: 12px; display: inline-block; margin-bottom: 20px; border: 1px solid #eee;">
-            <img src="<?= htmlspecialchars($qrUrl) ?>" alt="Scan to pay" style="display: block; width: 220px; height: 220px;">
+        <div style="background: #ffffff; padding: 20px; border-radius: 16px; display: inline-flex; flex-direction: column; align-items: center; gap: 16px; margin-bottom: 20px; border: 1px solid #eeeeee; box-shadow: 0 12px 24px rgba(0,0,0,0.10); box-sizing: border-box; max-width: 100%;">
+            <div style="display: flex; align-items: center; justify-content: center; gap: 14px;">
+                <img src="<?= htmlspecialchars($paytoWordmarkUrl) ?>" alt="PayTo" style="height: 22px; width: auto; display: block;" loading="eager" decoding="sync">
+                <span aria-hidden="true" style="height: 20px; width: 1px; background: #d1d5db;"></span>
+                <img src="<?= htmlspecialchars($payidWordmarkUrl) ?>" alt="PayID" style="height: 22px; width: auto; display: block;" loading="eager" decoding="sync">
+            </div>
+            <img class="scanpay-qr-image" src="<?= htmlspecialchars($qrUrl) ?>" alt="QR Pass — scan, then confirm with your passkey to pay with PayTo PayID" style="display: block; width: 240px; height: auto; max-width: 100%; aspect-ratio: 1 / 1; image-rendering: pixelated;">
         </div>
 
-        <div style="margin-bottom: 25px;">
-            <div style="font-size: 24px; font-weight: 700; color: <?= $accentColor ?>;">
-                <?= htmlspecialchars($currency) ?> $<?= $amount ?>
-            </div>
-            <div style="font-size: 12px; opacity: 0.6; margin-top: 8px;">
-                Scan with any Australian bank app to pay via PayTo / PayID
-            </div>
+        <?php if ($showLinkPass && !in_array($session->status, ['PAID', 'FAILED', 'EXPIRED'], true)): ?>
+            <?= linkPass($session, $theme) ?>
+        <?php endif; ?>
+
+        <div style="font-size: 14px; font-weight: 700; letter-spacing: 0.5px; opacity: 0.75; text-align: center; margin-bottom: 20px;">
+            Scan → Passkey → Paid
         </div>
 
         <div id="scanpay-status-<?= htmlspecialchars($sessionId) ?>" style="display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 14px; font-weight: 500;">
@@ -62,6 +73,9 @@ function checkout(
 
         <style>
             @keyframes scanpay-spin { to { transform: rotate(360deg); } }
+            @media (hover: none) and (pointer: coarse) {
+                .scanpay-checkout .scanpay-qr-image { width: 176px !important; }
+            }
         </style>
 
         <script>
@@ -71,27 +85,55 @@ function checkout(
                 const successUrl = <?= json_encode($successUrl) ?>;
                 const container = document.getElementById('scanpay-container-' + sessionId);
                 const statusEl = document.getElementById('scanpay-status-' + sessionId);
+                const link = container.querySelector('[data-scanpay-link-pass]');
+                let stopped = false;
+                let inFlight = false;
 
-                let pollInterval = setInterval(async () => {
+                function stopPolling() {
+                    stopped = true;
+                    clearInterval(pollInterval);
+                    document.removeEventListener('visibilitychange', onVisibilityChange);
+                    window.removeEventListener('pageshow', onPageShow);
+                    if (link) link.style.display = 'none';
+                }
+
+                function onVisibilityChange() {
+                    if (!stopped && document.visibilityState === 'visible') void poll();
+                }
+
+                function onPageShow(event) {
+                    if (!stopped && event.persisted) void poll();
+                }
+
+                async function poll() {
+                    if (stopped || inFlight) return;
+                    inFlight = true;
+
                     try {
                         const response = await fetch(pollUrl + '?sessionId=' + sessionId);
                         const data = await response.json();
 
                         if (data.status === 'PAID') {
-                            clearInterval(pollInterval);
+                            stopPolling();
                             statusEl.innerHTML = '<span style="color: #2bc48a;">✓ Payment Successful</span>';
                             
                             if (successUrl) {
                                 setTimeout(() => window.location.href = successUrl, 1500);
                             }
                         } else if (data.status === 'EXPIRED' || data.status === 'FAILED') {
-                            clearInterval(pollInterval);
+                            stopPolling();
                             statusEl.innerHTML = '<span style="color: #ff4d4d;">✕ Payment ' + data.status + '</span>';
                         }
-                    } catch (e) {
-                        console.error('Scan & Pay Polling Error:', e);
+                    } catch {
+                        console.error('Scan & Pay status check failed.');
+                    } finally {
+                        inFlight = false;
                     }
-                }, 3000);
+                }
+
+                const pollInterval = setInterval(poll, 3000);
+                document.addEventListener('visibilitychange', onVisibilityChange);
+                window.addEventListener('pageshow', onPageShow);
             })();
         </script>
     </div>

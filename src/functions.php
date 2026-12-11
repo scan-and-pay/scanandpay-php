@@ -9,8 +9,9 @@ if (!function_exists('scanandpay_checkout')) {
         PaymentSession $session,
         string $pollUrl,
         ?string $successUrl = null,
-        string $theme = 'light'
+        string $theme = 'light',
+        bool $showLinkPass = true
     ): string {
-        return \ScanAndPay\Render\checkout($session, $pollUrl, $successUrl, $theme);
+        return \ScanAndPay\Render\checkout($session, $pollUrl, $successUrl, $theme, $showLinkPass);
     }
 }

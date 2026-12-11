@@ -42,9 +42,8 @@ $client = new ScanAndPay(
 );
 
 // 1. Create a session at checkout. amountCents is an integer number of
-//    cents. payId and merchantName are no longer needed — payments go
-//    to the PayTo PayID and business name on your Business Portal
-//    profile.
+//    cents. Payments go to your business profile configured in the
+//    Business Portal.
 $session = $client->createSession(
     amountCents: 1990,  // $19.90
     platformOrderId: 'order_456',
@@ -53,7 +52,8 @@ $session = $client->createSession(
 // 2. Render the QR widget on the page.
 echo scanandpay_checkout($session, pollUrl: '/scanandpay/status');
 
-// 3. In your webhook handler, verify and consume the event.
+// 3. Set your webhook address in the Business Portal (Settings → Integrations → Webhook address)
+//    and verify incoming webhooks with the SDK helper.
 try {
     $event = $client->webhooks()->verify(
         signature: $_SERVER['HTTP_X_SCANPAY_SIGNATURE'] ?? '',
@@ -68,6 +68,18 @@ try {
     exit('Invalid webhook');
 }
 ```
+
+### Link Pass
+
+`scanandpay_checkout()` shows **Open in Scan & Pay** under the QR card.
+Shoppers tap it to open their order in Scan & Pay. Pass the session you
+created. A retrieved session has no link.
+
+Pass `showLinkPass: false` to hide the link. To place it elsewhere, call
+`\ScanAndPay\Render\linkPass($session)`. For fully custom markup, use the
+created session's `payUrl` as the destination.
+
+A non-empty `class` replaces the default look and keeps `scanpay-link-pass`, while `style` overrides individual default styles when the default look is active. With a custom class, `style` is applied as given.
 
 ## Amount format
 
@@ -102,7 +114,6 @@ payment with your own order/customer/cart records.
 $session = $client->createSession(
     amountCents: 1990,
     platformOrderId: 'order_456',
-    merchantName: 'Acme Coffee',
     metadata: [
         'customer_id' => 'cus_42',
         'cart_id'     => 'cart_99',
@@ -141,7 +152,7 @@ Upgrade at your own pace.
 
 ```php
 HttpClient::API_VERSION;  // '2026-05-11'
-HttpClient::VERSION;      // '0.4.2'
+HttpClient::VERSION;      // '1.2026.2'
 ```
 
 ## Idempotency
@@ -154,7 +165,6 @@ process restarts.
 $client->createSession(
     amountCents: 1990,
     platformOrderId: 'order_456',
-    merchantName: 'Acme Coffee',
     idempotencyKey: 'order_456:attempt_1',
 );
 ```
@@ -236,6 +246,14 @@ Sign in to the merchant dashboard at
 
 Store them in environment variables — never commit them to source control.
 
+### Webhook address & receiving payment results
+
+To receive payment confirmations:
+
+1. Open **Settings → Integrations → Webhook address** in the Business Portal.
+2. Enter your store's public `https` address (confirmed with your passkey) and save it.
+3. When a payment completes, Scan & Pay delivers a signed notification to that address. Verify each incoming webhook with `$client->webhooks()->verify($signature, $rawBody)` before fulfilling the order.
+
 ## Production integration checklist
 
 Use the SDK from your backend only. Your frontend can display the returned
@@ -256,10 +274,12 @@ Secret.
 4. **Expose a small status endpoint.** If you use `scanandpay_checkout()`,
    point `pollUrl` at your own backend endpoint. That endpoint should fetch
    status with the SDK and return only the public status fields your UI needs.
-5. **Verify the webhook on raw request bytes.** Use
-   `$client->webhooks()->verify($signature, $rawBody)` before trusting any
-   webhook payload. A parsed or re-serialized body will fail signature
-   verification.
+5. **Set your webhook address and verify on raw bytes.** Configure your
+   public `https` webhook address in the Business Portal under
+   **Settings → Integrations → Webhook address** (confirmed with your
+   passkey). Use `$client->webhooks()->verify($signature, $rawBody)` before
+   trusting any webhook payload. A parsed or re-serialized body will fail
+   signature verification.
 6. **React to our payment confirmation webhook.** Treat `$event->isPaid()`
    as the signal to mark your order paid in your own database. The Place
    Order click and QR render only mean payment has started — money has not
@@ -288,9 +308,9 @@ Things that bite first-time integrators (we've hit each one ourselves):
    immediately". If that list is missing `scanandpay`, the checkout
    flashes a success screen and the QR widget never renders. Always
    treat Scan & Pay as a deferred / async-confirmation gateway, just
-   like Stripe Checkout or PayPal — the customer needs to see the QR
-   and complete the scan-and-pay in their banking app before the
-   order can be considered paid.
+   like Stripe Checkout or PayPal — the customer needs to see the QR,
+   scan it and confirm with their passkey before the order can be
+   considered paid.
 3. **Webhook is the source of truth.** Mark the order paid only when
    the verified webhook arrives with `$event->isPaid()` (or
    `event.status === 'confirmed'` if you're inspecting the raw

@@ -34,7 +34,7 @@ use ScanAndPay\Exceptions\ServerException;
  */
 class HttpClient
 {
-    public const VERSION = '0.4.2';
+    public const VERSION = '1.2026.2';
     public const API_VERSION = '2026-05-11';
     public const DEFAULT_RETRIES = 3;
     public const DEFAULT_BASE_MS = 250;

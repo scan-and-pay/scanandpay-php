@@ -26,6 +26,7 @@
             "ScanAndPay\\": "src/"
         },
         "files": [
+            "src/Render/link_pass.php",
             "src/Render/checkout.php",
             "src/functions.php"
         ]
