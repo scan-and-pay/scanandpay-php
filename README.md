@@ -1,5 +1,7 @@
 # scanandpay/php
 
+**Buy now with PayTo PayID.** QR Pass, NFC Pass and Link Pass instant PayTo PayID verification at checkout.
+
 Official PHP SDK for [Scan & Pay](https://docs.scanandpay.com.au) —
 generate PayTo PayID QR codes and payment links from any PHP backend
 (Laravel, Symfony, Magento, plain PHP, …), then react to our signed
