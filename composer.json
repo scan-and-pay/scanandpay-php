@@ -1,6 +1,6 @@
 {
     "name": "scanandpay/php",
-    "description": "Official Scan & Pay PHP SDK — accept PayTo PayID payments via QR.",
+    "description": "Official Scan & Pay PHP SDK for PayTo PayID checkout with QR codes and payment links.",
     "type": "library",
     "license": "Apache-2.0",
     "homepage": "https://docs.scanandpay.com.au",
