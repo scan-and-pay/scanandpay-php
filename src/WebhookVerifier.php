@@ -35,17 +35,18 @@ final class WebhookVerifier
     private readonly ?string $previous;
 
     public function __construct(
+        #[\SensitiveParameter]
         string $webhookSecret,
+        #[\SensitiveParameter]
         private readonly NonceStore $nonceStore = new InMemoryNonceStore(),
+        #[\SensitiveParameter]
         ?string $previousWebhookSecret = null,
     ) {
         if ($webhookSecret === '') {
             throw new \InvalidArgumentException('webhookSecret must not be empty');
         }
         $this->current = $webhookSecret;
-        $this->previous = $previousWebhookSecret !== null && $previousWebhookSecret !== ''
-            ? $previousWebhookSecret
-            : null;
+        $this->previous = $previousWebhookSecret === '' ? null : $previousWebhookSecret;
     }
 
     /**
@@ -73,6 +74,14 @@ final class WebhookVerifier
             throw new WebhookSignatureException('Webhook body is not a JSON object');
         }
 
+        if (!is_int($decoded['timestamp'] ?? null)) {
+            throw new WebhookSignatureException('timestamp must be a whole number');
+        }
+
+        if (!is_string($decoded['nonce'] ?? null) || $decoded['nonce'] === '') {
+            throw new WebhookSignatureException('nonce must be non-empty text');
+        }
+
         try {
             $event = WebhookEvent::fromArray($decoded);
         } catch (\InvalidArgumentException $e) {
@@ -92,8 +101,12 @@ final class WebhookVerifier
         return $event;
     }
 
-    private function matchesSecret(string $signature, string $body, string $secret): bool
-    {
+    private function matchesSecret(
+        string $signature,
+        string $body,
+        #[\SensitiveParameter]
+        string $secret,
+    ): bool {
         $expected = hash_hmac('sha256', $body, $secret);
         return hash_equals($expected, $signature);
     }

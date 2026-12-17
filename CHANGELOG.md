@@ -1,5 +1,36 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.2026.3] - 2026-12-18
+
+### Added
+
+- `createSession()`, `getStatus()` and verified webhook notices carry the payment reference the customer sees (`createSession()` and `getStatus()` return an empty string when a payment has none).
+- The QR Pass shows the time left while a payment is waiting.
+
+### Changed
+
+- Requires PHP 8.2 or later (PHP 8.1 no longer receives security updates).
+- Only touch phones use the smaller QR code.
+- `--scanpay-qr-size` sets the QR code size.
+- The end of a payment reads "Payment expired. Please try again." or "Payment failed. Please try again.", in colours that are easier to read.
+- When a payment has ended, the QR Pass is no longer shown, only the amount and the result.
+- The README says where refunds are made: in the Business Portal, under Payments.
+
+### Fixed
+
+- The status address may already contain a query string.
+- Requests no longer emit a PHP 8.5 deprecation warning.
+
+### Security
+
+- Redirects are refused.
+- Errors and stack traces omit secrets.
+- A signed notice without a whole-number time or without a nonce is refused.
+- An API secret with a space or line break inside is refused.
+- `baseUrl` must be an https address (http only for localhost).
+
 ## [1.2026.2] - 2026-12-11
 
 ### Added
@@ -34,8 +65,6 @@
 - `payId` is deprecated on `createSession` and is no longer sent to the API.
 - `PaymentSession::$payId` is now `?string`.
 - Dropped `payId` from README examples.
-
-## [Unreleased]
 
 ### Fixed
 

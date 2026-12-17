@@ -18,8 +18,10 @@ final class RefundResource
     }
 
     public function create(
+        #[\SensitiveParameter]
         string $paymentSessionId,
         int $amountCents,
+        #[\SensitiveParameter]
         ?string $reason = null,
         ?string $idempotencyKey = null,
     ): Refund {

@@ -36,20 +36,35 @@ final class ScanAndPay
 
     public function __construct(
         private readonly string $merchantId,
-        string $apiSecret,
+        #[\SensitiveParameter]
+        mixed $apiSecret,
+        #[\SensitiveParameter]
         ?string $webhookSecret = null,
+        #[\SensitiveParameter]
         ?HttpClient $http = null,
-        string $baseUrl = self::DEFAULT_BASE_URL,
+        #[\SensitiveParameter]
+        mixed $baseUrl = self::DEFAULT_BASE_URL,
+        #[\SensitiveParameter]
         ?string $previousWebhookSecret = null,
     ) {
         if ($merchantId === '') {
             throw new \InvalidArgumentException('merchantId must not be empty');
         }
-        if ($apiSecret === '') {
+        if (!is_string($apiSecret)) {
+            throw new \TypeError('apiSecret must be a string');
+        }
+        if (!is_string($baseUrl)) {
+            throw new \TypeError('baseUrl must be a string');
+        }
+        $apiKey = trim($apiSecret, " \t\n\r\v\f");
+        if ($apiKey === '') {
             throw new \InvalidArgumentException('apiSecret must not be empty');
         }
+        if (preg_match('/\A[\x21-\x7E]+\z/', $apiKey) !== 1) {
+            throw new \InvalidArgumentException('apiSecret must not contain spaces or line breaks');
+        }
 
-        $this->http = $http ?? new HttpClient($apiSecret, $baseUrl);
+        $this->http = $http ?? new HttpClient($apiKey, $baseUrl);
         $this->sessions = new Resources\SessionResource($this->merchantId, $this->http);
         $this->refunds = new Resources\RefundResource($this->merchantId, $this->http);
         $this->webhooks = $webhookSecret !== null
@@ -100,14 +115,16 @@ final class ScanAndPay
         );
     }
 
-    public function getStatus(string $sessionId): PaymentSession
+    public function getStatus(#[\SensitiveParameter] string $sessionId): PaymentSession
     {
         return $this->sessions->retrieve($sessionId);
     }
 
     public function createRefund(
+        #[\SensitiveParameter]
         string $paymentSessionId,
         int $amountCents,
+        #[\SensitiveParameter]
         ?string $reason = null,
         ?string $idempotencyKey = null,
     ): Refund {

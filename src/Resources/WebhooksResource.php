@@ -11,8 +11,12 @@ final class WebhooksResource
 {
     private readonly WebhookVerifier $verifier;
 
-    public function __construct(string $webhookSecret, ?string $previousWebhookSecret = null)
-    {
+    public function __construct(
+        #[\SensitiveParameter]
+        string $webhookSecret,
+        #[\SensitiveParameter]
+        ?string $previousWebhookSecret = null,
+    ) {
         $this->verifier = new WebhookVerifier(
             webhookSecret: $webhookSecret,
             previousWebhookSecret: $previousWebhookSecret,

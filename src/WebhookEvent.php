@@ -31,6 +31,7 @@ final class WebhookEvent
         public readonly string $nonce,
         public readonly ?array $metadata,
         public readonly array $raw,
+        public readonly ?string $reference = null,
     ) {
     }
 
@@ -80,6 +81,7 @@ final class WebhookEvent
             nonce: (string) $raw['nonce'],
             metadata: $metadata,
             raw: $raw,
+            reference: is_string($raw['reference'] ?? null) ? $raw['reference'] : null,
         );
     }
 }

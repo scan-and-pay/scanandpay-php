@@ -28,7 +28,7 @@ a verified webhook telling you the order is paid.
 composer require scanandpay/php
 ```
 
-Requires PHP 8.1+ with the `curl`, `json`, and `hash` extensions.
+Requires PHP 8.2+ with the `curl`, `json`, and `hash` extensions.
 
 ## Quickstart
 
@@ -63,7 +63,9 @@ try {
     );
 
     if ($event->isPaid()) {
-        // Mark order paid using $event->orderId, $event->txId, ...
+        // Fulfil the order only if $event->amount equals the order amount in dollars.
+        $reference = $event->reference;
+        // Store and display $reference on the order identified by $event->orderId.
     }
 } catch (WebhookSignatureException $e) {
     http_response_code(401);
@@ -82,6 +84,9 @@ Pass `showLinkPass: false` to hide the link. To place it elsewhere, call
 created session's `payUrl` as the destination.
 
 A non-empty `class` replaces the default look and keeps `scanpay-link-pass`, while `style` overrides individual default styles when the default look is active. With a custom class, `style` is applied as given.
+
+Set `--scanpay-qr-size` on the page around `scanandpay_checkout()` to change the 234 px default.
+Use 234, 273 or 312 px for even QR squares. Touch phones use 176 px.
 
 ## Amount format
 
@@ -132,18 +137,8 @@ isn't encrypted at rest in any special way.
 
 ## Refunds
 
-Refund a settled payment in full or in part. Refunds are idempotent the
-same way sessions are — pass your own `idempotencyKey` or let the SDK
-generate one — and the amount can't exceed the original payment minus
-any prior refunds.
-
-```php
-$refund = $client->createRefund(
-    paymentSessionId: $session->sessionId,
-    amountCents: 1990,
-    reason: 'customer_request',
-);
-```
+Refunds are made in the Business Portal, under Payments. The money goes back
+to the customer's bank account.
 
 ## API versioning
 
@@ -154,20 +149,19 @@ Upgrade at your own pace.
 
 ```php
 HttpClient::API_VERSION;  // '2026-05-11'
-HttpClient::VERSION;      // '1.2026.2'
+HttpClient::VERSION;      // '1.2026.3'
 ```
 
 ## Idempotency
 
-Every `createSession` call sends an `Idempotency-Key` header. The SDK
-generates a UUIDv7 by default; pass your own to make retries safe across
-process restarts.
+Each `platformOrderId` gets one payment. The same ID always returns that
+payment, also after it was paid, failed or expired. For a new try, send a
+new ID, for example `order_456-2`.
 
 ```php
 $client->createSession(
     amountCents: 1990,
     platformOrderId: 'order_456',
-    idempotencyKey: 'order_456:attempt_1',
 );
 ```
 
@@ -205,17 +199,12 @@ values to the SDK while old deliveries are still in flight:
 $client = new ScanAndPay(
     merchantId: 'm',
     apiSecret: 's',
-    webhookSecret: $current,           // signs new outbound deliveries
-    previousWebhookSecret: $previous,  // still accepted on inbound
+    webhookSecret: $current,
+    previousWebhookSecret: $previous,
 );
 ```
 
-The SDK keeps accepting `previousWebhookSecret` for as long as you pass
-it — nothing on the server expires it, so stop passing it once your
-in-flight webhooks have been delivered.
-
-`WebhookVerifier::verify()` tries `current` first, falls back to
-`previous`, then throws `WebhookSignatureException`.
+Remove `previousWebhookSecret` once your in-flight webhooks have been delivered.
 
 ## Errors
 
@@ -228,12 +217,12 @@ HTTP-status-mapped subclasses extend `ApiException`:
 | `AuthenticationException` | 401 | API rejected `X-Scanpay-Key` |
 | `AuthorizationException` | 403 | Key valid, action not permitted |
 | `NotFoundException` | 404 | Session/merchant doesn't exist |
-| `IdempotencyConflictException` | 409 | Reserved — the API does not return this today. |
-| `RateLimitException` | 429 | Reserved — the API does not return this today. |
+| `IdempotencyConflictException` | 409 | Same idempotency key already used for a different refund. |
+| `RateLimitException` | 429 | Too many requests in a short time; wait, then try again. |
 | `ApiException` | other 4xx | 400, 405, 422, … (no retry) |
 | `ServerException` | 5xx | After retries exhausted |
 | `NetworkException` | — | Transport failure after retries exhausted |
-| `WebhookSignatureException` | — | Webhook signature/timestamp/replay check failed |
+| `WebhookSignatureException` | — | The notice could not be verified. Answer 401 and do not use it. |
 
 ## Credentials
 
@@ -266,9 +255,8 @@ Secret.
    currency, and a durable `platformOrderId` in your own database with a
    pending payment status.
 2. **Create one Scan & Pay session for that order.** Call
-   `$client->createSession()` from your backend using the same
-   `platformOrderId`. Pass an idempotency key based on your order id if the
-   request may be retried by a queue worker, PHP-FPM retry, or browser refresh.
+   `$client->createSession()` from your backend. Use the same
+   `platformOrderId` while the payment is open, and a new ID after it ended.
 3. **Render the payment step as pending.** Show the returned payment session
    to the customer with `scanandpay_checkout()`, your own QR renderer, or a
    redirect to the returned pay URL. Do not send the customer to a success
@@ -276,6 +264,7 @@ Secret.
 4. **Expose a small status endpoint.** If you use `scanandpay_checkout()`,
    point `pollUrl` at your own backend endpoint. That endpoint should fetch
    status with the SDK and return only the public status fields your UI needs.
+   The address may already have a query; `sessionId` is added to it.
 5. **Set your webhook address and verify on raw bytes.** Configure your
    public `https` webhook address in the Business Portal under
    **Settings → Integrations → Webhook address** (confirmed with your
@@ -304,15 +293,13 @@ Things that bite first-time integrators (we've hit each one ourselves):
    to your `platformOrderId` and the webhook references the same id
    when the payment is confirmed. Persist the order in your DB
    (status `pending`) first, then call `$client->createSession([...])`.
-2. **Don't finalise the order on Place Order.** A common pattern in
-   checkout code (WooCommerce included) is a hardcoded list — "if
-   this gateway is stripe / paypal / etc. defer; otherwise finalise
-   immediately". If that list is missing `scanandpay`, the checkout
-   flashes a success screen and the QR widget never renders. Always
-   treat Scan & Pay as a deferred / async-confirmation gateway, just
-   like Stripe Checkout or PayPal — the customer needs to see the QR,
-   scan it and confirm with their passkey before the order can be
-   considered paid.
+2. **Don't finalise the order on Place Order.** Many checkouts keep a
+   fixed list of payment methods that wait for a confirmation, and finish
+   every other order at once. If `scanandpay` is missing from that list,
+   the checkout shows a success page and the QR Pass never appears. Always
+   treat Scan & Pay as a payment that is confirmed later: the customer
+   needs to see the QR Pass, scan it and confirm with their passkey before
+   the order is paid.
 3. **Webhook is the source of truth.** Mark the order paid only when
    the verified webhook arrives with `$event->isPaid()` (or
    `event.status === 'confirmed'` if you're inspecting the raw

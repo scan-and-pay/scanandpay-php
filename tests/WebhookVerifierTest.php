@@ -29,6 +29,20 @@ final class WebhookVerifierTest extends TestCase
         $this->assertSame('confirmed', $event->status);
         $this->assertTrue($event->isPaid());
         $this->assertSame(1990.0, $event->amount);
+        $this->assertNull($event->reference);
+    }
+
+    public function testReadsTheCustomerReferenceFromTheSignedEvent(): void
+    {
+        $verifier = new WebhookVerifier(self::SECRET);
+        $payload = json_decode($this->canonicalBody(), true, flags: JSON_THROW_ON_ERROR);
+        $payload['reference'] = 'P_9JZGH5XK208H-2';
+        $body = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $event = $verifier->verify(hash_hmac('sha256', $body, self::SECRET), $body);
+
+        $this->assertSame('P_9JZGH5XK208H-2', $event->reference);
+        $this->assertSame($payload['tx_id'], $event->txId);
     }
 
     public function testTamperedBodyFails(): void
@@ -216,6 +230,97 @@ final class WebhookVerifierTest extends TestCase
 
         $this->expectException(WebhookSignatureException::class);
         $verifier->verify($signature, $body);
+    }
+
+    public function testRejectsTextTimestampAndDoesNotRememberNonce(): void
+    {
+        $store = new InMemoryNonceStore();
+        $verifier = new WebhookVerifier(self::SECRET, $store);
+        $payload = json_decode($this->canonicalBody('nonce_text_time'), true, flags: JSON_THROW_ON_ERROR);
+        $payload['timestamp'] = (string) time();
+        $badBody = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        try {
+            $verifier->verify(hash_hmac('sha256', $badBody, self::SECRET), $badBody);
+            $this->fail('Expected WebhookSignatureException for text timestamp');
+        } catch (WebhookSignatureException $e) {
+            $this->assertSame('timestamp must be a whole number', $e->getMessage());
+        }
+
+        $goodBody = $this->canonicalBody('nonce_text_time');
+        $event = $verifier->verify(hash_hmac('sha256', $goodBody, self::SECRET), $goodBody);
+        $this->assertSame('nonce_text_time', $event->nonce);
+    }
+
+    public function testRejectsFractionalTimestampAndDoesNotRememberNonce(): void
+    {
+        $store = new InMemoryNonceStore();
+        $verifier = new WebhookVerifier(self::SECRET, $store);
+        $payload = json_decode($this->canonicalBody('nonce_frac_time'), true, flags: JSON_THROW_ON_ERROR);
+        $payload['timestamp'] = time() + 0.5;
+        $badBody = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        try {
+            $verifier->verify(hash_hmac('sha256', $badBody, self::SECRET), $badBody);
+            $this->fail('Expected WebhookSignatureException for fractional timestamp');
+        } catch (WebhookSignatureException $e) {
+            $this->assertSame('timestamp must be a whole number', $e->getMessage());
+        }
+
+        $goodBody = $this->canonicalBody('nonce_frac_time');
+        $event = $verifier->verify(hash_hmac('sha256', $goodBody, self::SECRET), $goodBody);
+        $this->assertSame('nonce_frac_time', $event->nonce);
+    }
+
+    public function testRejectsMissingTimestampAndDoesNotRememberNonce(): void
+    {
+        $store = new InMemoryNonceStore();
+        $verifier = new WebhookVerifier(self::SECRET, $store);
+        $payload = json_decode($this->canonicalBody('nonce_missing_time'), true, flags: JSON_THROW_ON_ERROR);
+        unset($payload['timestamp']);
+        $badBody = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        try {
+            $verifier->verify(hash_hmac('sha256', $badBody, self::SECRET), $badBody);
+            $this->fail('Expected WebhookSignatureException for missing timestamp');
+        } catch (WebhookSignatureException $e) {
+            $this->assertSame('timestamp must be a whole number', $e->getMessage());
+        }
+
+        $goodBody = $this->canonicalBody('nonce_missing_time');
+        $event = $verifier->verify(hash_hmac('sha256', $goodBody, self::SECRET), $goodBody);
+        $this->assertSame('nonce_missing_time', $event->nonce);
+    }
+
+    public function testRejectsEmptyNonce(): void
+    {
+        $verifier = new WebhookVerifier(self::SECRET);
+        $payload = json_decode($this->canonicalBody(''), true, flags: JSON_THROW_ON_ERROR);
+        $body = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        $this->expectException(WebhookSignatureException::class);
+        $this->expectExceptionMessage('nonce must be non-empty text');
+        $verifier->verify(hash_hmac('sha256', $body, self::SECRET), $body);
+    }
+
+    public function testRejectsNumberAsNonceAndDoesNotRememberIt(): void
+    {
+        $store = new InMemoryNonceStore();
+        $verifier = new WebhookVerifier(self::SECRET, $store);
+        $payload = json_decode($this->canonicalBody('12345'), true, flags: JSON_THROW_ON_ERROR);
+        $payload['nonce'] = 12345;
+        $badBody = json_encode($payload, JSON_THROW_ON_ERROR);
+
+        try {
+            $verifier->verify(hash_hmac('sha256', $badBody, self::SECRET), $badBody);
+            $this->fail('Expected WebhookSignatureException for numeric nonce');
+        } catch (WebhookSignatureException $e) {
+            $this->assertSame('nonce must be non-empty text', $e->getMessage());
+        }
+
+        $goodBody = $this->canonicalBody('12345');
+        $event = $verifier->verify(hash_hmac('sha256', $goodBody, self::SECRET), $goodBody);
+        $this->assertSame('12345', $event->nonce);
     }
 
     private function canonicalBody(string $nonce = 'unique_nonce_1'): string

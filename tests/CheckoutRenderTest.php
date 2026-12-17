@@ -77,7 +77,7 @@ final class CheckoutRenderTest extends TestCase
         $this->assertLessThan($payId, $payTo, 'PayTo comes first, PayID second.');
         $this->assertLessThan($qr, $payId, 'The rail sits above the QR inside the card.');
         $this->assertStringContainsString('alt="' . self::ALT . '"', $html);
-        $this->assertStringContainsString('width: 240px', $html);
+        $this->assertStringContainsString('width: var(--scanpay-qr-size, 234px)', $html);
         $this->assertStringContainsString('aspect-ratio: 1 / 1', $html);
         $this->assertStringContainsString('image-rendering: pixelated', $html);
     }
@@ -103,9 +103,31 @@ final class CheckoutRenderTest extends TestCase
         $this->assertStringContainsString('const sessionId = "SP_SESS_render_test";', $html);
         $this->assertStringContainsString('const pollUrl = ' . json_encode(self::POLL_URL) . ';', $html);
         $this->assertStringContainsString('const successUrl = ' . json_encode(self::SUCCESS_URL) . ';', $html);
-        $this->assertStringContainsString("fetch(pollUrl + '?sessionId=' + sessionId)", $html);
-        $this->assertStringContainsString('✓ Payment Successful', $html);
-        $this->assertStringContainsString("data.status === 'EXPIRED' || data.status === 'FAILED'", $html);
+        $this->assertStringContainsString('fetch(statusUrl(pollUrl, sessionId, document.baseURI))', $html);
+        $this->assertSame(1, preg_match('/<script>\s*(.*)\s*<\/script>/s', $html, $script));
+        $this->assertStringNotContainsString('<span', $script[1]);
+        $this->assertStringContainsString('Payment Successful', $script[1]);
+        $this->assertStringContainsString('Payment expired. Please try again.', $script[1]);
+        $this->assertStringContainsString('Payment failed. Please try again.', $script[1]);
+    }
+
+    public function testTheWaitingRowReceivesTheExpiryWithoutALiveRegion(): void
+    {
+        $expiresAt = '2026-12-16T00:04:59Z';
+        $html = checkout($this->session(['expiresAt' => $expiresAt]), self::POLL_URL);
+
+        $this->assertStringContainsString('role="timer"', $html);
+        $this->assertStringContainsString('data-expires-at="' . $expiresAt . '"', $html);
+        $this->assertStringContainsString('font-variant-numeric: tabular-nums', $html);
+        $this->assertStringNotContainsString('aria-live', $html);
+    }
+
+    public function testTheSmallCodeIsOnlyForTouchPhones(): void
+    {
+        $this->assertStringContainsString(
+            '@media (hover: none) and (pointer: coarse) and (max-width: 599px), (hover: none) and (pointer: coarse) and (max-height: 599px)',
+            $this->render()
+        );
     }
 
     public function testTheWhiteCardIsTheOnlyCardAndTheDarkThemeOnlyChangesTheText(): void
@@ -172,18 +194,91 @@ final class CheckoutRenderTest extends TestCase
         $this->assertStringContainsString('>Open in Scan &amp; Pay</a>', linkPass($this->session()));
     }
 
-    public static function terminalStatuses(): array
+    public static function terminalCases(): array
     {
-        return [['PAID'], ['FAILED'], ['EXPIRED']];
+        return [
+            'paid light' => ['PAID', 'light', '<span style="font-weight: 700;"><span style="color: #1E8E5A;">✓</span> Payment Successful</span>', null],
+            'paid dark' => ['PAID', 'dark', '<span style="font-weight: 700;"><span style="color: #2bc48a;">✓</span> Payment Successful</span>', null],
+            'expired light' => ['EXPIRED', 'light', '<span style="color: #C62828;">✕ Payment expired. Please try again.</span>', 'EXPIRED'],
+            'expired dark' => ['EXPIRED', 'dark', '<span style="color: #ff4d4d;">✕ Payment expired. Please try again.</span>', 'EXPIRED'],
+            'failed light' => ['FAILED', 'light', '<span style="color: #C62828;">✕ Payment failed. Please try again.</span>', 'FAILED'],
+            'failed dark' => ['FAILED', 'dark', '<span style="color: #ff4d4d;">✕ Payment failed. Please try again.</span>', 'FAILED'],
+        ];
     }
 
-    #[DataProvider('terminalStatuses')]
-    public function testTerminalCheckoutOmitsLinkPass(string $status): void
-    {
-        $html = checkout($this->session(['status' => $status]), self::POLL_URL);
+    #[DataProvider('terminalCases')]
+    public function testTerminalCheckoutHidesQrStepsLinkAndPollingAndShowsResult(
+        string $status,
+        string $theme,
+        string $expectedResult,
+        ?string $forbiddenStatusWord
+    ): void {
+        $html = checkout($this->session(['status' => $status]), self::POLL_URL, self::SUCCESS_URL, $theme);
 
+        $this->assertStringContainsString('$19.90', $html);
+        $this->assertStringContainsString('AUD', $html);
         $this->assertSame([], $this->linkAnchors($html));
-        $this->assertStringContainsString(self::QR, $html);
+        $this->assertStringNotContainsString('<img', $html);
+        $this->assertStringNotContainsString('Scan → Passkey → Paid', $html);
+        $this->assertStringNotContainsString('scanpay-spinner', $html);
+        $this->assertStringNotContainsString('setInterval', $html);
+        $this->assertStringNotContainsString('fetch(', $html);
+        $this->assertStringContainsString($expectedResult, $html);
+        if ($status === 'PAID') {
+            $this->assertStringContainsString('<script>', $html);
+            $this->assertStringContainsString('const successUrl = ' . json_encode(self::SUCCESS_URL) . ';', $html);
+            $this->assertStringContainsString('setTimeout(() => window.location.href = successUrl, 1500);', $html);
+        } else {
+            $this->assertStringNotContainsString('<script>', $html);
+        }
+        if ($forbiddenStatusWord !== null) {
+            $this->assertStringNotContainsString($forbiddenStatusWord, $html);
+        }
+    }
+
+    public function testAlreadyPaidWithoutSuccessUrlOmitsScript(): void
+    {
+        $html = checkout($this->session(['status' => 'PAID']), self::POLL_URL, null);
+
+        $this->assertStringContainsString('Payment Successful', $html);
+        $this->assertStringNotContainsString('<script>', $html);
+    }
+
+    public static function nonTerminalStatuses(): array
+    {
+        return [
+            'lowercase waiting' => [['status' => 'waiting']],
+            'processing' => [['status' => 'PROCESSING']],
+            'empty text' => [['status' => '']],
+            'number' => [['status' => 123]],
+            'missing status' => [[]],
+        ];
+    }
+
+    /** @param array<string, mixed> $statusOverride */
+    #[DataProvider('nonTerminalStatuses')]
+    public function testUnknownOrMissingStatusRendersAsWaiting(array $statusOverride): void
+    {
+        $raw = [
+            'sessionId' => 'SP_SESS_render_test',
+            'payUrl' => self::PAY_URL,
+            'qrUrl' => self::QR,
+            'amountCents' => 1990,
+            'currency' => 'AUD',
+            'reference' => 'ORDER-1001',
+            'merchantName' => 'Test Merchant',
+        ] + $statusOverride;
+        $html = checkout(PaymentSession::fromArray($raw), self::POLL_URL, self::SUCCESS_URL);
+
+        $markupWithoutScript = preg_replace('/<script>[\s\S]*?<\/script>/', '', $html) ?? $html;
+
+        $this->assertStringContainsString('class="scanpay-qr-image"', $markupWithoutScript);
+        $this->assertStringContainsString('Scan → Passkey → Paid', $markupWithoutScript);
+        $this->assertCount(1, $this->linkAnchors($markupWithoutScript));
+        $this->assertStringContainsString('class="scanpay-spinner"', $markupWithoutScript);
+        $this->assertStringContainsString('Waiting for payment...', $markupWithoutScript);
+        $this->assertStringContainsString('<script>', $html);
+        $this->assertStringNotContainsString('Payment failed', $markupWithoutScript);
     }
 
     public static function invalidPayUrls(): array

@@ -34,7 +34,7 @@ use ScanAndPay\Exceptions\ServerException;
  */
 class HttpClient
 {
-    public const VERSION = '1.2026.2';
+    public const VERSION = '1.2026.3';
     public const API_VERSION = '2026-05-11';
     public const DEFAULT_RETRIES = 3;
     public const DEFAULT_BASE_MS = 250;
@@ -42,18 +42,45 @@ class HttpClient
     /** @var int[] HTTP status codes that should trigger a retry. */
     private const RETRYABLE_STATUS = [500, 502, 503, 504];
 
+    private readonly string $apiSecret;
+    private readonly string $baseUrl;
+
     public function __construct(
-        private readonly string $apiSecret,
-        private readonly string $baseUrl,
+        #[\SensitiveParameter]
+        mixed $apiSecret,
+        #[\SensitiveParameter]
+        mixed $baseUrl,
         private readonly int $timeoutSeconds = 30,
         private readonly int $retries = self::DEFAULT_RETRIES,
         private readonly int $baseMs = self::DEFAULT_BASE_MS,
     ) {
-        if ($apiSecret === '') {
+        if (!is_string($apiSecret)) {
+            throw new \TypeError('apiSecret must be a string');
+        }
+        if (!is_string($baseUrl)) {
+            throw new \TypeError('baseUrl must be a string');
+        }
+        $this->baseUrl = $baseUrl;
+        $this->apiSecret = trim($apiSecret, " \t\n\r\v\f");
+        if ($this->apiSecret === '') {
             throw new \InvalidArgumentException('apiSecret must not be empty');
+        }
+        if (preg_match('/\A[\x21-\x7E]+\z/', $this->apiSecret) !== 1) {
+            throw new \InvalidArgumentException('apiSecret must not contain spaces or line breaks');
         }
         if (!filter_var($baseUrl, FILTER_VALIDATE_URL)) {
             throw new \InvalidArgumentException('baseUrl must be a valid URL');
+        }
+        $parts = parse_url($baseUrl);
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new \InvalidArgumentException('baseUrl must be a valid URL');
+        }
+        $scheme = strtolower((string) (is_array($parts) ? ($parts['scheme'] ?? '') : ''));
+        $host = strtolower((string) (is_array($parts) ? ($parts['host'] ?? '') : ''));
+        $loopbackV4 = str_starts_with($host, '127.') && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+        $localHttp = $scheme === 'http' && ($loopbackV4 || in_array($host, ['localhost', '[::1]'], true));
+        if ($scheme !== 'https' && !$localHttp) {
+            throw new \InvalidArgumentException('baseUrl must be a full https address');
         }
     }
 
@@ -63,7 +90,7 @@ class HttpClient
      *                                             Pass `Idempotency-Key` here to enable retry.
      * @return array<string, mixed>                Decoded JSON response.
      */
-    public function post(string $path, array $body, array $extraHeaders = []): array
+    public function post(string $path, #[\SensitiveParameter] array $body, array $extraHeaders = []): array
     {
         return $this->request('POST', $path, $body, [], $extraHeaders);
     }
@@ -73,8 +100,13 @@ class HttpClient
      * @param array<string, string> $extraHeaders  Added on top of the defaults.
      * @return array<string, mixed>                Decoded JSON response.
      */
-    public function get(string $path, array $query = [], array $extraHeaders = []): array
-    {
+    public function get(
+        #[\SensitiveParameter]
+        string $path,
+        #[\SensitiveParameter]
+        array $query = [],
+        array $extraHeaders = [],
+    ): array {
         return $this->request('GET', $path, null, $query, $extraHeaders);
     }
 
@@ -95,8 +127,11 @@ class HttpClient
      */
     private function request(
         string $method,
+        #[\SensitiveParameter]
         string $path,
+        #[\SensitiveParameter]
         ?array $body,
+        #[\SensitiveParameter]
         array $query = [],
         array $extraHeaders = []
     ): array {
@@ -107,7 +142,6 @@ class HttpClient
 
         $headers = array_merge(
             [
-                'X-Scanpay-Key' => $this->apiSecret,
                 'Accept' => 'application/json',
                 'User-Agent' => 'scanandpay-php/' . self::VERSION,
                 'X-Scanpay-Sdk' => 'scanandpay-php/' . self::VERSION,
@@ -118,10 +152,15 @@ class HttpClient
 
         $jsonBody = null;
         if ($method === 'POST' && $body !== null) {
-            $jsonBody = json_encode(
-                $body,
-                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
-            );
+            try {
+                $jsonBody = json_encode(
+                    $body,
+                    JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+                );
+            } catch (\JsonException $error) {
+                // The original json_encode frame contains the request body.
+                throw new \JsonException($error->getMessage(), $error->getCode());
+            }
             $headers['Content-Type'] = 'application/json';
         }
 
@@ -149,6 +188,14 @@ class HttpClient
                 $result = $this->executeOnce($method, $url, $jsonBody, $headerLines);
                 $statusCode = $result['statusCode'];
                 $decoded = $result['decoded'];
+
+                if ($statusCode >= 300 && $statusCode < 400) {
+                    throw new ApiException(
+                        'The API address answered with a redirect. Check your API base URL.',
+                        $statusCode,
+                        []
+                    );
+                }
 
                 if (in_array($statusCode, self::RETRYABLE_STATUS, true) && $attempt < $maxAttempts) {
                     $lastApiResponse = $decoded;
@@ -226,12 +273,21 @@ class HttpClient
      * @param string[] $headerLines
      * @return array{statusCode: int, decoded: array<string, mixed>}
      */
-    private function executeOnce(string $method, string $url, ?string $jsonBody, array $headerLines): array
-    {
+    private function executeOnce(
+        string $method,
+        #[\SensitiveParameter]
+        string $url,
+        #[\SensitiveParameter]
+        ?string $jsonBody,
+        array $headerLines,
+    ): array {
         $ch = curl_init($url);
         if ($ch === false) {
             throw new ScanAndPayException('Failed to initialise curl');
         }
+
+        $lines = $headerLines;
+        $lines[] = 'X-Scanpay-Key: ' . $this->apiSecret;
 
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method,
@@ -239,9 +295,19 @@ class HttpClient
             CURLOPT_TIMEOUT => $this->timeoutSeconds,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HEADERFUNCTION => static function (\CurlHandle $handle, string $line): int {
+                if ($line === "\r\n") {
+                    $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+                    if ($status >= 300 && $status < 400) {
+                        // A short return stops cURL before it reads the redirect body.
+                        return 0;
+                    }
+                }
+                return strlen($line);
+            },
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_HTTPHEADER => $headerLines,
+            CURLOPT_HTTPHEADER => $lines,
         ]);
 
         if ($jsonBody !== null) {
@@ -250,9 +316,12 @@ class HttpClient
 
         $rawResponse = curl_exec($ch);
         $statusCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($statusCode >= 300 && $statusCode < 400) {
+            return ['statusCode' => $statusCode, 'decoded' => []];
+        }
+
         $errno = curl_errno($ch);
         $errstr = curl_error($ch);
-        curl_close($ch);
 
         if ($rawResponse === false || $errno !== 0) {
             throw new NetworkException(sprintf('Network error (%d): %s', $errno, $errstr));

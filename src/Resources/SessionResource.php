@@ -125,7 +125,7 @@ final class SessionResource
     /**
      * Retrieves a payment session status.
      */
-    public function retrieve(string $sessionId): PaymentSession
+    public function retrieve(#[\SensitiveParameter] string $sessionId): PaymentSession
     {
         if (!str_starts_with($sessionId, 'SP_SESS_')) {
             throw new ValidationException('sessionId must start with SP_SESS_');
